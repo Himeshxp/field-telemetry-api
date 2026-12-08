@@ -15,7 +15,7 @@ def main():
     parser.add_argument("path", nargs="?", type=Path, default=Path("data/seed.json"))
     args = parser.parse_args()
     try:
-        data = SeedData.model_validate_json(args.path.read_text(encoding="utf-8"))
+        data = SeedData.model_validate_json(args.path.read_text(encoding="utf-8-sig"))
         with SessionLocal() as db:
             counts = seed_database(db, data)
     except ValidationError as exc:

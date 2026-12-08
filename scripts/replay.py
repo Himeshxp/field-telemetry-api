@@ -27,9 +27,9 @@ def main():
     parser.add_argument("--seed", type=Path, default=Path("data/seed.json"))
     args = parser.parse_args()
     try:
-        seed = json.loads(args.seed.read_text(encoding="utf-8"))
+        seed = json.loads(args.seed.read_text(encoding="utf-8-sig"))
         key = next(f["gateway_key"] for f in seed["farms"] if f["name"] == "Green Acres")
-        rows = [json.loads(line) for line in args.data.read_text(encoding="utf-8").splitlines() if line.strip()]
+        rows = [json.loads(line) for line in args.data.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
         with httpx.Client(base_url=args.url, timeout=30) as client:
             totals = replay(client, rows, key)
     except (OSError, ValueError, KeyError, StopIteration, httpx.HTTPError):
