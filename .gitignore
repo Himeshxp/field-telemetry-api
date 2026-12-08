@@ -20,6 +20,10 @@ htmlcov/
 # Logs
 *.log
 
+# Local PDF inspection artifacts
+tmp/
+
 # Assignment datasets
 data/seed.json
 data/telemetry.jsonl
+Backend Intern Assignment - Airrigate.pdf
