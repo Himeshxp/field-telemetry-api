@@ -104,6 +104,17 @@ permission to create schemas. The dataset test is skipped if the supplied files 
 Verified in the Python 3.12 Docker image: **91 tests passed**. The installed Starlette/httpx
 combination emits one deprecation warning; it does not prevent the tests from running.
 
+### Automated checks on GitHub
+
+The GitHub Actions workflow runs pytest on every push and pull request using Python 3.12
+and a temporary PostgreSQL 16 database. Tests apply migrations in an isolated schema.
+The workflow uses its own test credentials; it does not access the local `.env` or database.
+
+Open the repository's **Actions** tab and select **Tests** to see the result and logs.
+A failed test makes the run fail. The supplied-dataset test skips on GitHub because the
+confidential input files are not committed; run it locally with those files present.
+The workflow can also be started manually using **Run workflow** in the Actions tab.
+
 ### Stop the service
 
 ```powershell
@@ -156,6 +167,9 @@ arrival order: late readings are valid.
 ## Endpoints and manual checks
 
 Use **Authorize** in Swagger UI to enter a gateway key from your local seed file.
+In `data/seed.json`, each farm has a `gateway_key` field. Seeding stores that key in
+the `farms` table. It identifies the farm sending readings; it is separate from the
+PostgreSQL password in `.env`.
 Only telemetry ingestion requires the `X-Gateway-Key` header. GET requests have no body.
 
 | Method and path | Parameters | What it returns |
@@ -383,6 +397,7 @@ can fail if stored JSON contains characters JSONB cannot represent; it does not 
 | `requirements.txt` | Pinned Python dependencies used locally and in Docker. |
 | `alembic.ini` | Migration directory and Alembic configuration; credentials come from application settings. |
 | `pytest.ini` | Test discovery and the integration-test marker. |
+| `.github/workflows/tests.yml` | Runs tests against PostgreSQL on GitHub for pushes and pull requests. |
 | `data/seed.json` | Supplied farm, zone, device, timezone, and gateway-key configuration; not committed. |
 | `data/telemetry.jsonl` | Supplied readings, one JSON object per line; not committed. |
 | `README.md` | Setup, API behavior, file guide, decisions, and measured results. |
