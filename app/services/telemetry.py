@@ -45,10 +45,10 @@ def validate_reading(raw: object, devices: dict[str, Device], now: datetime):
 
 
 def ingest(db: Session, farm_id: int, readings: list[object]) -> TelemetryResult:
-    devices = {
-        device.id: device
-        for device in db.scalars(select(Device).join(Zone).where(Zone.farm_id == farm_id))
-    }
+    query = select(Device).join(Zone).where(Zone.farm_id == farm_id)
+    devices = {}
+    for device in db.scalars(query):
+        devices[device.id] = device
     now = datetime.now(timezone.utc)
     result = TelemetryResult()
     valid = []

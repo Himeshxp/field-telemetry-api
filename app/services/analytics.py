@@ -57,16 +57,31 @@ def daily_rollups(db: Session, zone_id: int, start: date, end: date) -> list[Dai
     for offset in range((end - start).days + 1):
         day = start + timedelta(days=offset)
         totals = by_day[day]
-        moisture = [row for row in totals if row.type == "soil_moisture"]
-        moisture_count = sum(row.reading_count for row in moisture)
+        water_litres = Decimal(0)
+        moisture_total = Decimal(0)
+        moisture_count = 0
+        minimum_moisture = None
         completeness = {device.id: 0.0 for device in devices}
         for row in totals:
             completeness[row.id] = one_decimal(Decimal(row.reading_count) / 96 * 100)
+            if row.type == "flow_meter":
+                water_litres += row.total
+            else:
+                moisture_total += row.total
+                moisture_count += row.reading_count
+                if minimum_moisture is None or row.minimum < minimum_moisture:
+                    minimum_moisture = row.minimum
+
+        average_moisture = None
+        if moisture_count > 0:
+            average_moisture = one_decimal(moisture_total / moisture_count)
+            minimum_moisture = one_decimal(minimum_moisture)
+
         result.append(DailyRollup(
             date=day,
-            water_litres=sum((row.total for row in totals if row.type == "flow_meter"), Decimal(0)),
-            avg_moisture=one_decimal(sum(row.total for row in moisture) / moisture_count) if moisture_count else None,
-            min_moisture=one_decimal(min(row.minimum for row in moisture)) if moisture_count else None,
+            water_litres=water_litres,
+            avg_moisture=average_moisture,
+            min_moisture=minimum_moisture,
             completeness=completeness,
         ))
     return result

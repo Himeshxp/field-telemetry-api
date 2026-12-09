@@ -45,10 +45,25 @@ class SeedData(SeedModel):
         def unique(values):
             return len(values) == len(set(values))
 
-        if not unique([f.name for f in self.farms]) or not unique([f.gateway_key for f in self.farms]):
+        farm_names = []
+        gateway_keys = []
+        device_ids = []
+        zone_names_by_farm = []
+        for farm in self.farms:
+            farm_names.append(farm.name)
+            gateway_keys.append(farm.gateway_key)
+            zone_names = []
+            for zone in farm.zones:
+                zone_names.append(zone.name)
+                for device in zone.devices:
+                    device_ids.append(device.id)
+            zone_names_by_farm.append(zone_names)
+
+        if not unique(farm_names) or not unique(gateway_keys):
             raise ValueError("Farm names and gateway keys must be unique")
-        if not unique([d.id for f in self.farms for z in f.zones for d in z.devices]):
+        if not unique(device_ids):
             raise ValueError("Device IDs must be globally unique")
-        if any(not unique([z.name for z in f.zones]) for f in self.farms):
-            raise ValueError("Zone names must be unique within each farm")
+        for zone_names in zone_names_by_farm:
+            if not unique(zone_names):
+                raise ValueError("Zone names must be unique within each farm")
         return self
