@@ -64,6 +64,13 @@ def test_cursor_validated_and_bound_to_query(client, sessions):
     assert client.get("/devices/FLOW/readings", params={"cursor": bad_cursor}).status_code == 422
 
 
+def test_cursor_timestamp_outside_utc_range(client):
+    payload = {"device_id": "FLOW", "start": None, "end": None,
+               "ts": "0001-01-01T00:00:00+01:00", "seq": 1}
+    cursor = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode()
+    assert client.get("/devices/FLOW/readings", params={"cursor": cursor}).status_code == 422
+
+
 def test_pagination_stays_after_last_key_when_late_data_arrives(client, sessions):
     add_readings(sessions, [("FLOW", i, f"2026-11-10T00:{minute}:00+00:00", 1)
                             for i, minute in [(2, "15"), (4, "45")]])

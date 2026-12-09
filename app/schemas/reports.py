@@ -5,7 +5,10 @@ from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
 
 
 def as_utc(value: datetime) -> datetime:
-    return value.astimezone(timezone.utc)
+    try:
+        return value.astimezone(timezone.utc)
+    except OverflowError:
+        raise ValueError("Timestamp is outside the supported UTC range") from None
 
 
 UtcDatetime = Annotated[AwareDatetime, AfterValidator(as_utc)]

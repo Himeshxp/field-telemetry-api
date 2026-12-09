@@ -1,8 +1,9 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+from random import Random
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
 from app.models import Device, Farm, Reading, Rejection, Zone
@@ -144,3 +145,72 @@ def test_failed_commit_rolls_back_entire_batch(client, sessions, monkeypatch):
         post(client, [row(), row(value=-1)])
     with sessions() as db:
         assert count(db, Reading) == count(db, Rejection) == 0
+
+
+def test_six_overlapping_uploads(client, sessions):
+    barrier = Barrier(6)
+
+    def upload(number):
+        rows = [row(seq=i) for i in range(number * 100, number * 100 + 499)]
+        rows.append(row(seq=-1, value=-1))
+        Random(number).shuffle(rows)
+        barrier.wait(timeout=15)
+        response = post(client, rows)
+        assert response.status_code == 200
+        result = response.json()
+        assert result["accepted"] + result["duplicates"] == 499
+        assert len(result["rejected"]) == 1
+        return result
+
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        results = list(executor.map(upload, range(6)))
+    assert sum(result["accepted"] for result in results) == 999
+    assert sum(result["duplicates"] for result in results) == 1995
+    with sessions() as db:
+        assert count(db, Reading) == 999
+        assert count(db, Rejection) == 1
+
+
+def test_rejection_write_failure_rolls_back_readings(client, sessions):
+    with sessions.begin() as db:
+        db.execute(text("ALTER TABLE rejections ADD CONSTRAINT test_reject_write CHECK (reason <> 'out_of_range')"))
+    try:
+        with pytest.raises(IntegrityError):
+            post(client, [row(), row(seq=2, value=-1)])
+        with sessions() as db:
+            assert count(db, Reading) == count(db, Rejection) == 0
+    finally:
+        with sessions.begin() as db:
+            db.execute(text("ALTER TABLE rejections DROP CONSTRAINT test_reject_write"))
+    assert post(client, [row()]).json()["accepted"] == 1
+
+
+def test_all_rejected_batch_and_reordered_payloads(client, sessions):
+    invalid = row(value=-1)
+    assert len(post(client, [invalid] * 500).json()["rejected"]) == 500
+    reordered = dict(reversed(list(invalid.items())))
+    assert post(client, [reordered]).json() == {
+        "accepted": 0, "duplicates": 0, "rejected": [{"index": 0, "reason": "out_of_range"}],
+    }
+    with sessions() as db:
+        assert count(db, Reading) == 0
+        assert count(db, Rejection) == 1
+
+
+def test_same_sequence_is_independent_per_device(client, sessions):
+    result = post(client, [row(), row(device_id="MOIST")])
+    assert result.json() == {"accepted": 2, "duplicates": 0, "rejected": []}
+    with sessions() as db:
+        assert count(db, Reading) == 2
+
+
+@pytest.mark.parametrize("value", [-(2**63), 2**63 - 1])
+def test_sequence_boundaries_roundtrip(client, value):
+    assert post(client, [row(seq=value)]).json()["accepted"] == 1
+    assert client.get("/devices/FLOW/readings").json()["items"][0]["seq"] == value
+
+
+def test_invalid_utf8_body(client):
+    response = client.post("/telemetry", headers={**HEADERS, "Content-Type": "application/json"}, content=b'\xff')
+    assert response.status_code == 422
+    assert "detail" in response.json()

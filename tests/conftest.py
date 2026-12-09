@@ -5,6 +5,7 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 
 from app.config import settings
@@ -19,8 +20,17 @@ def pg_engine():
     # Unique, generated identifier; all test writes and cleanup stay in this schema.
     schema = "test_telemetry_" + uuid.uuid4().hex
     admin = create_engine(settings.database_url, connect_args={"connect_timeout": 5})
-    with admin.begin() as connection:
-        connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+    schema_created = False
+    try:
+        with admin.begin() as connection:
+            connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+        schema_created = True
+    except SQLAlchemyError:
+        pass
+    if not schema_created:
+        # Report outside the exception handler so driver connection details are not chained.
+        admin.dispose()
+        pytest.fail("PostgreSQL test setup failed. Check Docker, DATABASE_URL, and CREATE SCHEMA permission.", pytrace=False)
     engine = create_engine(settings.database_url, connect_args={
         "connect_timeout": 5, "options": f"-csearch_path={schema}",
     })
