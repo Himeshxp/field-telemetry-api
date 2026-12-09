@@ -58,7 +58,6 @@ def check_daily(actual, expected, farm, zone_name):
 
 
 def events_from_sql(db, zone_id):
-    # An independent implementation: identify runs with lag() and a running group number.
     rows = db.execute(text("""
         WITH ordered AS (
             SELECT r.*, lag(ts) OVER w AS previous_ts, lag(value) OVER w AS previous_value
@@ -92,7 +91,6 @@ def test_provided_dataset_replay(sessions):
     data = SeedData.model_validate_json(seed_path.read_text(encoding="utf-8-sig"))
     with sessions() as db:
         seed_database(db, data)
-    key = next(f.gateway_key for f in data.farms if f.name == "Green Acres")
     rows = [json.loads(line) for line in data_path.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
     farm = next(farm for farm in data.farms if farm.name == "Green Acres")
     expected = expected_readings(rows, farm)
@@ -103,42 +101,37 @@ def test_provided_dataset_replay(sessions):
 
     app.dependency_overrides[get_db] = override_db
     try:
-        # Freeze only the ingestion clock so this regression remains stable after March 2027.
-        # The replay CLI continues to use actual server time.
+        # Keep the future-timestamp rejection stable as the calendar advances.
         with patch("app.services.telemetry.datetime") as clock, TestClient(app) as client:
             clock.now.return_value = datetime(2026, 12, 8, tzinfo=timezone.utc)
-            first = replay(client, rows, key)
-            second = replay(client, rows, key)
-            report = {"gaps": {}, "zones": {}}
-            for device_id in ("GA-Z1-FLOW", "GA-Z1-MOIST", "GA-Z2-FLOW", "GA-Z2-MOIST"):
+            first = replay(client, rows, farm.gateway_key)
+            second = replay(client, rows, farm.gateway_key)
+            expected_gaps = {
+                "GA-Z1-FLOW": [], "GA-Z1-MOIST": [], "GA-Z2-FLOW": [],
+                "GA-Z2-MOIST": [{"from": "2026-11-11T07:15:00Z", "to": "2026-11-11T09:30:00Z", "missing_readings": 8}],
+            }
+            for device_id, gaps in expected_gaps.items():
                 response = client.get(f"/devices/{device_id}/gaps")
                 assert response.status_code == 200
-                report["gaps"][device_id] = response.json()
+                assert response.json() == gaps
             with sessions() as db:
                 zones = db.execute(select(Zone.id, Zone.name).join(Farm).where(Farm.name == "Green Acres")).all()
+            totals = {"Zone 1": [2758.0, 2677.1, 2209.7], "Zone 2": [3605.0, 5404.5, 3600.4]}
+            event_counts = {"Zone 1": 7, "Zone 2": 4}
             for zone_id, name in zones:
                 params = {"from": "2026-11-10", "to": "2026-11-12"}
                 daily = client.get(f"/zones/{zone_id}/daily", params=params)
                 events = client.get(f"/zones/{zone_id}/irrigation-events", params=params)
                 assert daily.status_code == events.status_code == 200
-                report["zones"][name] = {"daily": daily.json(), "events": events.json()}
-                check_daily(daily.json(), expected, farm, name)
+                days, runs = daily.json(), events.json()
+                check_daily(days, expected, farm, name)
                 with sessions() as db:
-                    assert events.json() == events_from_sql(db, zone_id)
-                assert sum(day["water_litres"] for day in daily.json()) == pytest.approx(
-                    sum(event["total_litres"] for event in events.json())
+                    assert runs == events_from_sql(db, zone_id)
+                assert [day["water_litres"] for day in days] == totals[name]
+                assert len(runs) == event_counts[name]
+                assert sum(day["water_litres"] for day in days) == pytest.approx(
+                    sum(event["total_litres"] for event in runs)
                 )
-            print("Dataset analytics:", json.dumps(report, indent=2))
-            assert report["gaps"] == {
-                "GA-Z1-FLOW": [], "GA-Z1-MOIST": [], "GA-Z2-FLOW": [],
-                "GA-Z2-MOIST": [{"from": "2026-11-11T07:15:00Z", "to": "2026-11-11T09:30:00Z", "missing_readings": 8}],
-            }
-            assert [day["water_litres"] for day in report["zones"]["Zone 1"]["daily"]] == [2758.0, 2677.1, 2209.7]
-            assert [day["water_litres"] for day in report["zones"]["Zone 2"]["daily"]] == [3605.0, 5404.5, 3600.4]
-            assert len(report["zones"]["Zone 1"]["events"]) == 7
-            assert len(report["zones"]["Zone 2"]["events"]) == 4
-        print("Dataset first replay:", first)
-        print("Dataset second replay:", second)
         assert len(rows) == 1150
         assert first == {"accepted": 1141, "duplicates": 3, "rejections_by_reason": {
             "unknown_device": 2, "invalid_timestamp": 1, "out_of_range": 2, "future_timestamp": 1,

@@ -32,7 +32,7 @@ def test_seed_and_replay_over_http(sessions, pg_engine, seed_data, tmp_path):
         schema = db.scalar(text("SELECT current_schema()"))
     assert schema.startswith("test_telemetry_")
     env = os.environ.copy()
-    # Explicit connection options keep both child processes inside the test schema.
+    # Child processes must use the test schema too.
     env["DATABASE_URL"] = pg_engine.url.update_query_dict({
         "options": f"-csearch_path={schema}", "connect_timeout": "5",
     }).render_as_string(hide_password=False)

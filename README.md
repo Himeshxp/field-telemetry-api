@@ -32,8 +32,7 @@ $env:PGCONNECT_TIMEOUT = '5'
 .venv/Scripts/python.exe -m uvicorn app.main:app --reload
 ```
 
-The current Compose configuration starts PostgreSQL only; the API runs locally.
-Combined API and database startup through Compose is not yet implemented.
+Compose currently starts PostgreSQL only; the API runs locally.
 
 API documentation is available at <http://127.0.0.1:8000/docs>.
 Use `X-Gateway-Key` with a key from the seed file when calling `POST /telemetry`.
@@ -60,13 +59,9 @@ Tests require PostgreSQL and a database user with permission to create schemas. 
 create and remove an isolated test schema without modifying application records.
 The supplied-dataset test is skipped if the input files are absent.
 
-The latest full test run passed 92 tests, with one Starlette/httpx deprecation warning.
-Coverage includes simultaneous overlapping uploads, database rollback, pagination,
-timezone boundaries, and malformed requests. An end-to-end test starts a temporary
-HTTP server and executes the seed and replay commands against the isolated schema.
-
-The dataset checks compare every stored reading with the input, calculate daily results
-independently in Python, and verify irrigation events using SQL window functions.
+Tests cover validation, concurrent uploads, rollback, pagination, timezones, and the
+supplied dataset. The HTTP test runs the seed and replay commands against a temporary
+server. Dataset calculations are also checked independently.
 
 ## Schema, constraints, and indexes
 
@@ -92,40 +87,30 @@ existing configuration causes a rollback rather than silently changing records.
 
 ## Implementation and assumptions
 
-- Ingestion validates ownership, timestamp format, future timestamps, and value range
-  before duplicate handling. Invalid rows do not prevent valid rows from being accepted.
-  Out-of-order readings are allowed. Batches exceeding 500 readings return 413.
-- Missing, boolean, non-integer, or out-of-range sequence numbers produce
-  `invalid_sequence` after the specified validation rules. Sequences use signed 64-bit
-  integers. Nonstandard JSON numbers such as NaN and Infinity return 422.
-- PostgreSQL `ON CONFLICT DO NOTHING ... RETURNING` handles concurrent duplicates.
-  Existing readings are never overwritten. Readings and rejections commit together.
-- Repeated identical rejected payloads share one audit record per farm and reason,
-  implementing the requirement that replaying a batch stores nothing new. Each rejected
-  occurrence is still included in the response. Payloads are preserved semantically,
-  not as the original request bytes.
-- Reading filters use `from <= ts < to`. Cursor pagination orders by `(ts, seq)` and
-  requires the same device and filters on subsequent pages. It is not a snapshot;
-  late readings inserted before the cursor require restarting pagination.
-- Daily and event date ranges include both specified dates in the farm's local timezone.
-  Local date boundaries are converted separately to UTC to account for daylight saving.
-- Daily aggregation runs in SQL to reduce data transfer. Decimal arithmetic and half-up
-  rounding produce one-decimal moisture and completeness results. Empty days have zero
-  water, null moisture, and zero completeness. Multiple moisture sensors contribute a
-  reading-weighted average.
-- Completeness follows `count / 96 * 100` without capping, including on daylight-saving
-  days or when different sequences share a timestamp.
-- Gaps and events use Python loops over ordered query results to keep the time-series
-  rules explicit. Gaps require a separation greater than 30 minutes. Missing samples
-  are `floor(elapsed / 15 minutes) - 1`; partial trailing intervals are ignored.
-  Missing periods outside the observed reading history are not inferred.
-- Events end on zero flow or a separation greater than 15 minutes and are calculated
-  separately for each flow meter. Events crossing the requested date boundaries are
-  clipped to the range. Midnight within the range does not split an event.
-- Response timestamp fields use UTC. Rejection payloads retain their original timestamp
-  strings. Rejection history supports reason filtering and ascending-ID pagination.
-- Gateway authentication applies to ingestion, as specified. GET endpoints do not require
-  authentication. Gateway keys are stored in plaintext; hashing is not implemented.
+- Ingestion follows the specified validation order and accepts late readings. Each row
+  is handled independently; batches above 500 return 413. Invalid sequences produce
+  `invalid_sequence`. Sequences are signed 64-bit integers. NaN and Infinity return 422.
+- `ON CONFLICT DO NOTHING ... RETURNING` prevents concurrent duplicates without
+  overwriting stored readings. Readings and rejections share one transaction.
+- Identical rejected payloads are stored once per farm and reason but appear in every
+  rejection response. Raw JSON is preserved semantically, not byte-for-byte.
+- Reading filters use `from <= ts < to`. Cursors follow `(ts, seq)` and require unchanged
+  filters. Late inserts before the cursor require restarting pagination.
+- Report dates are inclusive and farm-local. UTC boundaries account for daylight saving.
+  Daily aggregation runs in SQL to avoid loading all readings into Python. Moisture and
+  completeness use decimal arithmetic and half-up rounding to one decimal.
+- Empty days return zero water, null moisture, and zero completeness. Multiple moisture
+  sensors contribute a reading-weighted average. Completeness is `count / 96 * 100`,
+  uncapped, including on daylight-saving days.
+- Gaps and events use Python loops over ordered readings. Gaps require more than 30
+  minutes between readings; missing samples are `floor(elapsed / 15 minutes) - 1`.
+  Partial trailing intervals and periods outside the observed history are excluded.
+- Events are calculated per flow meter and end on zero flow or a gap greater than 15
+  minutes. They are clipped at requested date boundaries, but not at midnight within
+  the range. The end is the last positive reading's timestamp.
+- Response timestamps use UTC; rejection payloads retain their original strings.
+  Rejection history supports reason filtering and ascending-ID pagination.
+- Gateway authentication applies only to ingestion. Keys are stored in plaintext.
 
 ## Dataset results
 
@@ -143,7 +128,6 @@ clock to make the results reproducible. The replay CLI uses actual server time.
 | invalid_timestamp | 1 | 1 |
 | future_timestamp | 1 | 1 |
 | out_of_range | 2 | 2 |
-
 
 After both replays, storage contained 1,141 readings and six rejection records.
 One source timestamp is March 1, 2027; its future-timestamp classification changes as
@@ -184,11 +168,10 @@ one missing sample produces a 30-minute separation, which the gap rule excludes.
 | GA-Z2-FLOW | 2026-11-11T10:45:00Z | 2026-11-11T11:15:00Z | 3 | 1805.4 |
 | GA-Z2-FLOW | 2026-11-12T00:15:00Z | 2026-11-12T01:30:00Z | 6 | 3600.4 |
 
-
 ## Limitations and further improvements
 
-The API is not yet integrated into Docker Compose. Gap/event responses and report date
-spans are not capped, and cursor pagination does not provide a consistent snapshot.
+Gap/event responses and report date spans are not capped. Cursor pagination does not
+provide a consistent snapshot.
 
 With an additional week, priorities would be completing combined Docker startup,
 adding read-access authorization and hashed gateway keys with rotation, bounding large

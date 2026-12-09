@@ -17,7 +17,7 @@ from app.services.seed import seed_database
 
 @pytest.fixture(scope="session")
 def pg_engine():
-    # Unique, generated identifier; all test writes and cleanup stay in this schema.
+    # Keep tests out of the application's tables.
     schema = "test_telemetry_" + uuid.uuid4().hex
     admin = create_engine(settings.database_url, connect_args={"connect_timeout": 5})
     schema_created = False
@@ -28,7 +28,7 @@ def pg_engine():
     except SQLAlchemyError:
         pass
     if not schema_created:
-        # Report outside the exception handler so driver connection details are not chained.
+        # Avoid chaining driver errors that contain credentials.
         admin.dispose()
         pytest.fail("PostgreSQL test setup failed. Check Docker, DATABASE_URL, and CREATE SCHEMA permission.", pytrace=False)
     engine = create_engine(settings.database_url, connect_args={
@@ -57,7 +57,6 @@ def sessions(pg_engine):
 
 @pytest.fixture
 def seed_data():
-    # Synthetic fixture: tests never rely on confidential assignment files.
     return SeedData.model_validate({"farms": [
         {"name": "Test Farm", "timezone": "Asia/Kolkata", "gateway_key": "test-key", "zones": [
             {"name": "One", "area_hectares": 2.0, "devices": [

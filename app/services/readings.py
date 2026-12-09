@@ -1,9 +1,8 @@
 import base64
-import binascii
 from datetime import datetime, timedelta
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
@@ -45,7 +44,7 @@ def list_readings(
         try:
             payload = base64.b64decode(cursor.encode("ascii"), altchars=b"-_", validate=True)
             position = ReadingCursor.model_validate_json(payload)
-        except (ValueError, UnicodeError, binascii.Error, ValidationError):
+        except ValueError:
             raise HTTPException(status_code=422, detail="Invalid reading cursor") from None
         if (position.device_id, position.start, position.end) != (device_id, start, end):
             raise HTTPException(status_code=422, detail="Cursor does not match this device and date range")

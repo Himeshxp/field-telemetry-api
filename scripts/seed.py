@@ -19,7 +19,7 @@ def main():
         with SessionLocal() as db:
             counts = seed_database(db, data)
     except ValidationError as exc:
-        # ValidationError's default text can include the full seed, including gateway keys.
+        # Avoid printing gateway keys from validation errors.
         print("Invalid seed:", [{"location": e["loc"], "type": e["type"]} for e in exc.errors()])
         raise SystemExit(1) from None
     except (OSError, ValueError, SQLAlchemyError):

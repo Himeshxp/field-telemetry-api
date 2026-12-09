@@ -18,7 +18,7 @@ app.include_router(farms_router)
 
 @app.exception_handler(HTTPException)
 async def request_error_handler(request, exc: HTTPException):
-    # FastAPI reports undecodable request bytes as 400, unlike malformed JSON (422).
+    # Use 422 for both invalid encoding and malformed JSON.
     if exc.status_code == 400 and exc.detail == "There was an error parsing the body":
         return JSONResponse(status_code=422, content={"detail": "Request body must contain valid JSON"})
     return await http_exception_handler(request, exc)
@@ -26,8 +26,7 @@ async def request_error_handler(request, exc: HTTPException):
 
 @app.exception_handler(RequestValidationError)
 async def validation_error_handler(request, exc: RequestValidationError):
-    # Keep errors JSON-safe even when a nonstandard input contains NaN/Infinity,
-    # and do not echo entire gateway payloads in envelope-validation responses.
+    # Raw input may contain NaN or sensitive data; leave it out of errors.
     return JSONResponse(status_code=422, content={"detail": [
         {"loc": error["loc"], "msg": error["msg"], "type": error["type"]}
         for error in exc.errors()

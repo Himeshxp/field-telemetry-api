@@ -41,7 +41,6 @@ def daily_rollups(db: Session, zone_id: int, start: date, end: date) -> list[Dai
     devices = list(db.scalars(select(Device).where(Device.zone_id == zone_id).order_by(Device.id)))
     local_day = cast(func.timezone(zone.farm.timezone, Reading.ts), Date)
     value = cast(Reading.value, Numeric)
-    # Aggregate per device/day in SQL instead of loading every measurement into Python.
     rows = db.execute(
         select(local_day.label("day"), Device.id, Device.type,
                func.count().label("reading_count"), func.sum(value).label("total"),

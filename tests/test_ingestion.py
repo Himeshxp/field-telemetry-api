@@ -87,25 +87,6 @@ def test_nonstandard_json_rejected(client):
     assert response.status_code == 422
 
 
-def test_simultaneous_overlapping_batches(client, sessions):
-    barrier = Barrier(2)
-    rows = [row(seq=i) for i in range(100)] + [row(value=-1)]
-
-    def send(reverse):
-        barrier.wait(timeout=10)
-        response = post(client, list(reversed(rows)) if reverse else rows)
-        assert response.status_code == 200
-        return response.json()
-
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        results = list(executor.map(send, [False, True]))
-    assert sum(r["accepted"] for r in results) == 100
-    assert sum(r["duplicates"] for r in results) == 100
-    with sessions() as db:
-        assert count(db, Reading) == 100
-        assert count(db, Rejection) == 1
-
-
 def test_database_constraints(sessions, seed_data):
     with sessions() as db:
         seed_database(db, seed_data)

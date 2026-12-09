@@ -39,7 +39,6 @@ def validate_reading(raw: object, devices: dict[str, Device], now: datetime):
         return "out_of_range", None
 
     seq = raw.get("seq")
-    # Extra structural rule, after the assignment's first four rules, before duplicate lookup.
     if type(seq) is not int or not -(2**63) <= seq < 2**63:
         return "invalid_sequence", None
     return None, {"device_id": device.id, "seq": seq, "ts": timestamp, "value": value}
@@ -66,8 +65,7 @@ def ingest(db: Session, farm_id: int, readings: list[object]) -> TelemetryResult
         else:
             valid.append(normalized)
 
-    # Consistent lock ordering prevents opposing batches from deadlocking on unique keys.
-    # ON CONFLICT handles both duplicates within a batch and simultaneous requests.
+    # Sort insert keys to avoid deadlocks between overlapping batches.
     if valid:
         statement = insert(Reading).values(sorted(valid, key=lambda r: (r["device_id"], r["seq"])))
         inserted = db.execute(statement.on_conflict_do_nothing(
@@ -79,6 +77,5 @@ def ingest(db: Session, farm_id: int, readings: list[object]) -> TelemetryResult
         db.execute(insert(Rejection).values(sorted(rejected, key=lambda r: r["fingerprint"])).on_conflict_do_nothing(
             constraint="uq_rejections_farm_fingerprint"
         ))
-    # Readings and rejection history commit together; never acknowledge an uncommitted batch.
     db.commit()
     return result
